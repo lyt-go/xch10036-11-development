@@ -71,6 +71,15 @@
             >
               {{ expandedRow === row.id ? '收起' : '查看关联' }}
             </button>
+            <button
+              v-if="meta.key === 'defect_record'"
+              class="link"
+              type="button"
+              :data-testid="`approval-check-${row.id}`"
+              @click="toggleApprovalCheck(row)"
+            >
+              {{ approvalCheckRow === row.id ? '收起核对' : '批准核对' }}
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -109,6 +118,47 @@
       </div>
     </div>
 
+    <!-- 病害批准核对面板：确认哪张维修批准有效、欠签找谁 -->
+    <div v-if="approvalCheckRow && approvalCheck" class="cross-ref-panel approval-panel" data-testid="approval-check-panel">
+      <h4>批准核对 - {{ approvalCheck.病害编号 }}（{{ approvalCheck.对应桥梁 }}）</h4>
+      <p :class="approvalCheck.可执行 ? 'approval-ok' : 'approval-warn'">
+        {{ approvalCheck.message }}
+      </p>
+      <div v-for="plan in approvalCheck.方案核对" :key="plan.方案编号" class="cross-section">
+        <h5>{{ plan.方案编号 }} · {{ plan.方案状态 }} · 工序「{{ plan.审批工序 }}」</h5>
+        <ul>
+          <li v-for="item in plan.可执行批准" :key="`ok-${item.批准编号}`" class="cross-item out">
+            <span class="cross-type">可执行</span>
+            <span class="cross-module">{{ item.批准编号 }}</span>
+            <span class="cross-summary">{{ item.审批人 }}（{{ item.批准来源 }}）{{ item.说明 }}</span>
+          </li>
+          <li v-for="item in plan.核对不通过" :key="`bad-${item.批准编号}`" class="cross-item in">
+            <span class="cross-type">不通过</span>
+            <span class="cross-module">{{ item.批准编号 }}</span>
+            <span class="cross-summary">{{ item.说明 }}</span>
+          </li>
+          <li v-for="item in plan.受理中请求" :key="`pend-${item.批准编号}`" class="cross-item">
+            <span class="cross-type">受理中</span>
+            <span class="cross-module">{{ item.批准编号 }}</span>
+            <span class="cross-summary">{{ item.审批人 }} 待接续</span>
+          </li>
+        </ul>
+      </div>
+      <div class="cross-section">
+        <h5>欠签字时下一步审批人</h5>
+        <ul>
+          <li v-for="who in approvalCheck.下一步审批人" :key="`who-${who.方案编号}-${who.审批人}`" class="cross-item out">
+            <span class="cross-type">{{ who.身份 }}</span>
+            <span class="cross-module">{{ who.审批人 }}</span>
+            <span class="cross-summary">
+              {{ who.方案编号 }} / {{ who.审批工序 }}
+              <template v-if="who.委托编号">（委托 {{ who.委托编号 }}，截止 {{ who.授权截止 }}）</template>
+            </span>
+          </li>
+        </ul>
+      </div>
+    </div>
+
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
@@ -142,8 +192,9 @@ import {
   moduleMeta,
   runAction as applyAction,
   fetchCrossRefs,
+  fetchDefectApprovalCheck,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { DefectApprovalCheck, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -176,6 +227,24 @@ async function toggleRefs(row: EntryRow) {
     crossRefs.value = await fetchCrossRefs(meta.key, Number(row.id))
   } catch (e) {
     errorMessage.value = e instanceof Error ? e.message : '关联信息加载失败'
+  }
+}
+
+const approvalCheckRow = ref<number | null>(null)
+const approvalCheck = ref<DefectApprovalCheck | null>(null)
+
+async function toggleApprovalCheck(row: EntryRow) {
+  if (approvalCheckRow.value === row.id) {
+    approvalCheckRow.value = null
+    approvalCheck.value = null
+    return
+  }
+  approvalCheckRow.value = Number(row.id)
+  approvalCheck.value = null
+  try {
+    approvalCheck.value = await fetchDefectApprovalCheck(String(row['病害编号']))
+  } catch (e) {
+    errorMessage.value = e instanceof Error ? e.message : '批准核对加载失败'
   }
 }
 
@@ -318,5 +387,17 @@ onMounted(reload)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.approval-panel .approval-ok {
+  color: #15803d;
+  font-weight: 600;
+}
+.approval-panel .approval-warn {
+  color: #b45309;
+  font-weight: 600;
+}
+.approval-panel .cross-item:not(.out):not(.in) {
+  background: #fef3c7;
+  color: #92400e;
 }
 </style>

@@ -99,3 +99,69 @@ export async function fetchSensorDataChain(sensorNo: string): Promise<{
   if (!response.ok) throw new Error('传感器关联数据读取失败')
   return await response.json()
 }
+
+export type ApprovalAcceptPayload = {
+  委托编号: string
+  外协审批人: string
+  方案编号: string
+  审批工序: string
+  病害编号: string
+  对应桥梁: string
+}
+
+export async function acceptExternalApproval(payload: ApprovalAcceptPayload): Promise<ActionResult> {
+  const response = await request('/api/approval/accept', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+  return await response.json()
+}
+
+export type DefectApprovalCheck = {
+  ok: boolean
+  病害编号: string
+  对应桥梁: string
+  管养单位: string
+  可执行: boolean
+  message: string
+  方案核对: Array<{
+    方案编号: string
+    方案状态: string
+    审批工序: string
+    可执行批准: Array<Record<string, unknown>>
+    核对不通过: Array<Record<string, unknown>>
+    受理中请求: Array<Record<string, unknown>>
+  }>
+  可采用回执: Array<Record<string, unknown>>
+  下一步审批人: Array<{
+    方案编号: string
+    审批工序: string
+    审批人: string
+    身份: string
+    委托编号: string
+    授权截止: string
+  }>
+}
+
+export async function fetchDefectApprovalCheck(defectNo: string): Promise<DefectApprovalCheck> {
+  const response = await request(`/api/approval/defect/${encodeURIComponent(defectNo)}/check`)
+  if (!response.ok) throw new Error('病害批准核对失败')
+  return await response.json()
+}
+
+export async function fetchReceiptStatus(receiptNo: string): Promise<{
+  批准编号: string
+  status: string
+  方案编号: string
+  审批工序: string
+  审批人: string
+  批准来源: string
+  委托编号: string
+  可作为生效凭据: boolean
+  核对说明: string
+  失效原因: string
+}> {
+  const response = await request(`/api/approval/receipt/${encodeURIComponent(receiptNo)}`)
+  if (!response.ok) throw new Error('批准回执读取失败')
+  return await response.json()
+}

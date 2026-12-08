@@ -38,17 +38,46 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
+    def rollback_active(self) -> None:
+        """标记当前外层事务回滚：退出时不写回任何模块快照。"""
+        active = self.active.get()
+        if active is not None:
+            active[2] = True
+
     @contextmanager
     def edit(self, module):
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+        active = self.active.get()
+        if active is not None:
+            # 嵌套事务：复用外层连接与事务快照表。模块首次进入时从库里
+            # 载入一份内存副本，之后同事务内所有读写都命中这份副本，
+            # 避免 SQLite 同连接读不到未提交 UPDATE 的问题。
+            db, snapshots, _rolled_back = active
+            if module not in snapshots:
+                snapshots[module] = self.read(db, module)
+            token = self.active.set(active)
             try:
                 yield
-                db.execute(
+            finally:
+                self.active.reset(token)
+            return
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            # 事务级内存快照：外层模块与所有嵌套模块各持一份最新列表，
+            # 提交时统一序列化写回，保证跨模块联动在同一事务内原子可见。
+            snapshots: dict[str, list] = {module: self.read(db, module)}
+            # 用可变列表承载 [连接, 快照表, 是否回滚]，嵌套层与本层共享
+            # 同一状态对象，回滚标记可以从嵌套事务冒泡到外层提交处。
+            state = [db, snapshots, False]
+            token = self.active.set(state)
+            try:
+                yield
+                if state[2]:
+                    db.rollback()
+                    return
+                db.executemany(
                     "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    [(json.dumps(data, ensure_ascii=False), name)
+                     for name, data in snapshots.items()],
                 )
             finally:
                 self.active.reset(token)
@@ -66,8 +95,12 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, snapshots, _rolled_back = active
+            if module in snapshots:
+                return snapshots[module]
+            # 事务内首次读取该模块：载入快照，保证后续读到本事务的改动
+            snapshots[module] = self.read(db, module)
+            return snapshots[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 
@@ -170,6 +203,8 @@ class Store:
             "crack_monitor": "记录编号",
             "ai_model_config": "模型名称",
             "report_generate": "报告编号",
+            "approval_delegation": "委托编号",
+            "repair_approval": "批准编号",
         }
         field = title_fields.get(module)
         if field:

@@ -48,7 +48,11 @@ class BaseModuleService:
 
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         with store.edit(self.MODULE):
-            return self._create_entry(values)
+            result = self._create_entry(values)
+            if result[0] is None:
+                # 语义校验失败：丢弃本事务对快照的改动，避免脏行残留
+                store.rollback_active()
+            return result
 
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
@@ -63,8 +67,18 @@ class BaseModuleService:
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
+        # 先做子类语义校验，通过后再落行，避免校验期间新行被自身匹配到。
+        semantic_errors = self._validate_create(entry, values)
+        if semantic_errors:
+            return None, semantic_errors
         rows.append(entry)
         return entry, []
+
+    def _validate_create(
+        self, entry: dict[str, Any], values: dict[str, Any]
+    ) -> list[str]:
+        """子类重写以补充跨字段/跨模块的语义校验，默认放行。"""
+        return []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):

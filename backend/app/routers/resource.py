@@ -85,9 +85,15 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
-    entry, missing = service.create_entry(payload.values)
-    if missing:
-        return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
+    entry, errors = service.create_entry(payload.values)
+    if errors:
+        # 必填缺失仍按字段名提示；语义校验返回的是完整中文信息，直接透传。
+        missing = [e for e in errors if e in service.REQUIRED_FIELDS]
+        if missing and len(missing) == len(errors):
+            message = f"缺少必填字段：{'、'.join(errors)}"
+        else:
+            message = "；".join(errors)
+        return ActionResult(ok=False, message=message)
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 
